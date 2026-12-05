@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RS Cockpit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  html, body { margin:0; padding:0; background:#000; width:100%; height:100%; overflow:hidden; }
+  body { display:flex; align-items:center; justify-content:center; }
+  svg { width:min(100vw,100vh); height:min(100vw,100vh); display:block; font-family:'Barlow Semi Condensed', 'Arial Narrow', sans-serif; }
+  #needle { transform-box: view-box; transform-origin: 320px 320px; transition: transform .9s cubic-bezier(.25,.9,.3,1); }
+  .seg { transition: stroke .35s; }
+  .lbl { fill:#9a9a9a; font-weight:600; letter-spacing:6px; }
+  .big { fill:#fff; font-weight:700; }
+  .unit { fill:#e3061b; font-weight:600; }
+  .sub { fill:#b5b5b5; font-weight:600; letter-spacing:2px; }
+  .num { fill:#f2f2f2; font-weight:700; font-size:32px; }
+  .num.red { fill:#e3061b; }
+  .hot .big { fill:#ff2d2d; }
+  @keyframes shift { 0%,100% { opacity:.25 } 50% { opacity:1 } }
+  #shiftRing { opacity:0; }
+  .shifting #shiftRing { animation: shift .5s infinite; }
+</style>
+</head>
+<body>
+<svg id="dash" viewBox="0 0 640 640" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#161616"/>
+      <stop offset="80%" stop-color="#070707"/>
+      <stop offset="100%" stop-color="#000"/>
+    </radialGradient>
+    <radialGradient id="hub" cx="50%" cy="35%" r="70%">
+      <stop offset="0%" stop-color="#1f1f1f"/>
+      <stop offset="100%" stop-color="#030303"/>
+    </radialGradient>
+    <pattern id="carbon" width="8" height="8" patternUnits="userSpaceOnUse">
+      <rect width="8" height="8" fill="#0b0b0b"/>
+      <rect width="4" height="4" fill="#121212"/>
+      <rect x="4" y="4" width="4" height="4" fill="#121212"/>
+    </pattern>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <circle cx="320" cy="320" r="320" fill="url(#bg)"/>
+  <circle cx="320" cy="320" r="316" fill="none" stroke="#2b2b2b" stroke-width="3"/>
+
+  <g id="segs"></g>
+  <g id="ticks"></g>
+
+  <!-- needle (drawn pointing up, rotated by script) -->
+  <g id="needle">
+    <polygon points="314,148 326,148 321.5,46 318.5,46" fill="#e3061b" filter="url(#glow)"/>
+    <line x1="320" y1="148" x2="320" y2="56" stroke="#ff6b6b" stroke-width="1.5"/>
+  </g>
+
+  <!-- center hub -->
+  <circle cx="320" cy="320" r="170" fill="url(#carbon)"/>
+  <circle cx="320" cy="320" r="170" fill="url(#hub)" opacity=".85"/>
+  <circle cx="320" cy="320" r="170" fill="none" stroke="#3a3a3a" stroke-width="2"/>
+  <circle id="shiftRing" cx="320" cy="320" r="176" fill="none" stroke="#e3061b" stroke-width="6" filter="url(#glow)"/>
+
+  <g id="cpuBlock">
+    <text x="320" y="228" class="lbl" font-size="30" text-anchor="middle">GPU</text>
+    <text x="320" y="360" class="big" font-size="150" text-anchor="middle"><tspan id="cpuTemp">--</tspan><tspan class="unit" font-size="52" dy="-70">°C</tspan></text>
+    <text x="320" y="402" class="sub" font-size="30" text-anchor="middle"><tspan id="cpuLoad">--</tspan> %</text>
+    <text x="320" y="444" class="sub" font-size="24" text-anchor="middle" fill="#8fb8d8">LIQUID <tspan id="liquid">--</tspan>°</text>
+  </g>
+
+  <!-- GPU in the open bottom of the dial -->
+  <g id="gpuBlock">
+    <line x1="250" y1="503" x2="390" y2="503" stroke="#e3061b" stroke-width="3"/>
+    <text x="320" y="535" class="lbl" font-size="24" text-anchor="middle">CPU · <tspan id="gpuLoad">--</tspan>%</text>
+    <text x="320" y="606" class="big" font-size="78" text-anchor="middle"><tspan id="gpuTemp">--</tspan><tspan class="unit" font-size="32" dy="-38">°C</tspan></text>
+  </g>
+</svg>
+
+<script>
+(function () {
+  // ---- settings you can tweak ----
+  const MIN_T = 20, MAX_T = 100, HOT_T = 85, SHIFT_T = 90;
+  const CX = 320, CY = 320;
+  const A0 = 225, SWEEP = 270;          // dial runs from bottom-left, clockwise over the top, to bottom-right
+  const SEG_STEP = 2.5;                 // °C per light segment
+
+  const ns = 'http://www.w3.org/2000/svg';
+  const $ = id => document.getElementById(id);
+  const pt = (a, r) => { const q = a * Math.PI / 180; return [CX + r * Math.sin(q), CY - r * Math.cos(q)]; };
+  const angOf = t => A0 + SWEEP * Math.max(0, Math.min(1, (t - MIN_T) / (MAX_T - MIN_T)));
+  const line = (parent, a, r0, r1, stroke, w, cls) => {
+    const [x0, y0] = pt(a, r0), [x1, y1] = pt(a, r1);
+    const l = document.createElementNS(ns, 'line');
+    l.setAttribute('x1', x0); l.setAttribute('y1', y0); l.setAttribute('x2', x1); l.setAttribute('y2', y1);
+    l.setAttribute('stroke', stroke); l.setAttribute('stroke-width', w);
+    if (cls) l.setAttribute('class', cls);
+    parent.appendChild(l); return l;
+  };
+
+  // segmented light ring
+  const segs = [];
+  for (let t = MIN_T + SEG_STEP / 2; t < MAX_T; t += SEG_STEP) {
+    const s = line($('segs'), angOf(t), 284, 306, t >= HOT_T ? '#3a0508' : '#1e1e1e', 13, 'seg');
+    segs.push({ el: s, t });
+  }
+
+  // ticks + numbers
+  for (let t = MIN_T; t <= MAX_T; t += 5) {
+    const a = angOf(t), major = t % 10 === 0, red = t >= HOT_T;
+    line($('ticks'), a, 276, major ? 246 : 260, red ? '#e3061b' : (major ? '#f2f2f2' : '#6a6a6a'), major ? 5 : 3);
+    if (major) {
+      const [x, y] = pt(a, 216);
+      const n = document.createElementNS(ns, 'text');
+      n.setAttribute('x', x); n.setAttribute('y', y + 11);
+      n.setAttribute('text-anchor', 'middle');
+      n.setAttribute('class', 'num' + (red ? ' red' : ''));
+      n.textContent = t;
+      $('ticks').appendChild(n);
+    }
+  }
+
+  // number tween
+  const shown = {};
+  function tweenText(id, target) {
+    if (target == null || isNaN(target)) { $(id).textContent = '--'; return; }
+    const from = shown[id] ?? target, t0 = performance.now(), dur = 700;
+    shown[id] = target;
+    (function step(now) {
+      const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      $(id).textContent = Math.round(from + (target - from) * e);
+      if (k < 1) requestAnimationFrame(step);
+    })(t0);
+  }
+
+  function render(d) {
+    // swapped: GPU drives the big dial, CPU sits at the bottom
+    const realCpu = (d.cpus && d.cpus[0]) || {};
+    const realGpu = (d.gpus && (d.gpus.find(g => g.temperature != null && g.load > 0) || d.gpus[d.gpus.length - 1])) || {};
+    const cpu = realGpu, gpu = realCpu;
+    const liquid = d.kraken && d.kraken.liquidTemperature;
+    const ct = cpu.temperature;
+
+    tweenText('cpuTemp', ct);
+    tweenText('gpuTemp', gpu.temperature);
+    tweenText('cpuLoad', cpu.load != null ? cpu.load * 100 : null);
+    tweenText('gpuLoad', gpu.load != null ? gpu.load * 100 : null);
+    tweenText('liquid', liquid);
+
+    if (ct != null) {
+      $('needle').style.transform = `rotate(${angOf(ct)}deg)`;
+      segs.forEach(s => {
+        const on = s.t <= ct;
+        s.el.setAttribute('stroke', on ? (s.t >= HOT_T ? '#ff1a2e' : '#f4f4f4') : (s.t >= HOT_T ? '#3a0508' : '#1e1e1e'));
+      });
+      $('cpuBlock').classList.toggle('hot', ct >= HOT_T);
+      $('dash').classList.toggle('shifting', ct >= SHIFT_T);
+    }
+    $('gpuBlock').classList.toggle('hot', gpu.temperature >= HOT_T);
+  }
+
+  // ---- demo mode (runs until real CAM data arrives) ----
+  let demo = true, tick = 0;
+  const timer = setInterval(() => {
+    if (!demo) return clearInterval(timer);
+    tick++;
+    const w = (Math.sin(tick / 6) + 1) / 2;
+    render({
+      cpus: [{ temperature: 36 + w * 56 + Math.random() * 2, load: w }],
+      gpus: [{ temperature: 33 + w * 42 + Math.random() * 2, load: Math.max(0, w - .1) }],
+      kraken: { liquidTemperature: 29 + w * 6 }
+    });
+  }, 1000);
+
+  // ---- NZXT CAM hook ----
+  window.nzxt = { v1: { onMonitoringDataUpdate: (data) => { demo = false; render(data); } } };
+})();
+</script>
+</body>
+</html>
