@@ -65,8 +65,12 @@
   <circle cx="320" cy="320" r="170" fill="none" stroke="#3a3a3a" stroke-width="2"/>
   <circle id="shiftRing" cx="320" cy="320" r="176" fill="none" stroke="#e3061b" stroke-width="6" filter="url(#glow)"/>
 
+  <!-- drive select mode -->
+  <rect id="modePill" x="244" y="166" width="152" height="34" rx="6" fill="#0a0a0a" stroke="#6a6a6a" stroke-width="2"/>
+  <text id="mode" x="320" y="191" font-size="22" font-weight="700" letter-spacing="4" text-anchor="middle" fill="#d8d8d8">COMFORT</text>
+
   <g id="cpuBlock">
-    <text x="320" y="228" class="lbl" font-size="30" text-anchor="middle">GPU</text>
+    <text x="320" y="236" class="lbl" font-size="28" text-anchor="middle">GPU</text>
     <text x="320" y="360" class="big" font-size="150" text-anchor="middle"><tspan id="cpuTemp">--</tspan><tspan class="unit" font-size="52" dy="-70">°C</tspan></text>
     <text x="320" y="402" class="sub" font-size="30" text-anchor="middle"><tspan id="cpuLoad">--</tspan> %</text>
     <text x="320" y="444" class="sub" font-size="24" text-anchor="middle" fill="#8fb8d8">LIQUID <tspan id="liquid">--</tspan>°</text>
@@ -159,6 +163,13 @@
       $('cpuBlock').classList.toggle('hot', ct >= HOT_T);
       $('dash').classList.toggle('shifting', ct >= SHIFT_T);
     }
+    // drive select mode from the busier of CPU / GPU
+    const load = Math.max(realCpu.load || 0, realGpu.load || 0) * 100;
+    let m = 'COMFORT', c = '#d8d8d8', b = '#6a6a6a';
+    if (load >= 75) { m = 'DYNAMIC'; c = '#ff1a2e'; b = '#e3061b'; }
+    else if (load >= 35) { m = 'AUTO'; c = '#ffffff'; b = '#bdbdbd'; }
+    $('mode').textContent = m; $('mode').setAttribute('fill', c); $('modePill').setAttribute('stroke', b);
+
     $('gpuBlock').classList.toggle('hot', gpu.temperature >= HOT_T);
   }
 
